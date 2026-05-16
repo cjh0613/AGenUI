@@ -21,22 +21,38 @@ jobs:
       - name: 检出代码 (Checkout Repository)
         uses: actions/checkout@v4
 
-      - name: 配置 JDK 11 (Set up JDK 11)
+      # ==========================================
+      # 依赖配置阶段 (利用 Action 组件处理环境冲突)
+      # ==========================================
+
+      # 组件 1: 专用 NDK 安装组件。它会自动下载 NDK 27 并注入 ANDROID_NDK_HOME
+      - name: 安装特定版本 NDK (Setup NDK)
+        uses: nativelib/setup-ndk@v1
+        with:
+          ndk-version: 27.3.13750724
+
+      # 组件 2: 先临时配置 JDK 17，专门用来伺候新版 sdkmanager
+      - name: 临时配置 JDK 17 (为安装 SDK API 35)
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: 安装 Android SDK API 35
+        run: |
+          echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-35"
+
+      # 组件 3: SDK 安装完毕，切回项目实际需要的 JDK 11 进行后续编译
+      - name: 恢复配置 JDK 11 (为项目编译)
         uses: actions/setup-java@v4
         with:
           java-version: '11'
           distribution: 'temurin'
-          cache: 'gradle' # 开启 Gradle 缓存加速后续构建
+          cache: 'gradle'
 
-      - name: 安装指定版本的 Android SDK 35 和 NDK 27.3.13750724
-        # 【关键修复】新版 sdkmanager 需要 Java 17 才能运行。
-        # 这里临时调用 Ubuntu Runner 预装的 JDK 17，不影响后续编译使用的 JDK 11。
-        env:
-          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
-        run: |
-          echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "ndk;27.3.13750724" "platforms;android-35"
-          # 将 NDK 路径写入环境变量，确保编译脚本能找到它
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> $GITHUB_ENV
+      # ==========================================
+      # 编译与发布阶段
+      # ==========================================
 
       - name: 赋予编译脚本执行权限
         run: chmod +x ./scripts/android/build.sh
@@ -50,7 +66,6 @@ jobs:
           tag_name: ${{ github.event.inputs.version_tag }}
           name: Draft Release ${{ github.event.inputs.version_tag }}
           draft: true # 核心要求：以 draft 形式上传
-          # 匹配目标目录下所有的 AAR 文件。
           files: dist/android/release/*.aar 
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
